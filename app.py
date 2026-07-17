@@ -37,7 +37,6 @@ def extract_features(transient):
     phase = np.unwrap(np.angle(analytic))
 
     instantaneous_frequency = np.diff(phase)
-
     instantaneous_frequency = np.append(
         instantaneous_frequency,
         instantaneous_frequency[-1]
@@ -55,9 +54,7 @@ def extract_features(transient):
     )
 
     phase_hist = phase_hist.astype(float)
-
     phase_hist /= (phase_hist.sum() + 1e-12)
-
     phase_hist += 1e-12
 
     freq_hist, _ = np.histogram(
@@ -66,9 +63,7 @@ def extract_features(transient):
     )
 
     freq_hist = freq_hist.astype(float)
-
     freq_hist /= (freq_hist.sum() + 1e-12)
-
     freq_hist += 1e-12
 
     poly = np.polyfit(
@@ -112,9 +107,10 @@ def extract_features(transient):
 
     envelope_kurt = kurtosis(envelope)
 
-    zero_crossing_rate = np.sum(
-        np.diff(np.sign(transient)) != 0
-    ) / len(transient)
+    zero_crossing_rate = (
+        np.sum(np.diff(np.sign(transient)) != 0)
+        / len(transient)
+    )
 
     crest_factor = peak_amplitude / (rms + 1e-12)
 
@@ -131,9 +127,8 @@ def extract_features(transient):
     energy_entropy = entropy(
         energy_norm + 1e-12
     )
-    features = {
 
-        # ===== Original TFED =====
+    features = {
 
         "Duration": len(transient),
 
@@ -161,8 +156,6 @@ def extract_features(transient):
 
         "PolynomialCoeff1": poly[2],
 
-        # ===== RF Features =====
-
         "PeakAmplitude": peak_amplitude,
 
         "RMS": rms,
@@ -189,8 +182,6 @@ def extract_features(transient):
 
         "CrestFactor": crest_factor,
 
-        # ===== Frequency =====
-
         "FrequencyMean": np.mean(instantaneous_frequency),
 
         "FrequencySTD": np.std(instantaneous_frequency),
@@ -204,8 +195,6 @@ def extract_features(transient):
         "FrequencyEntropy": entropy(freq_hist),
 
         "FrequencyRange": frequency_range,
-
-        # ===== Envelope =====
 
         "AmplitudeMean": np.mean(envelope),
 
@@ -222,13 +211,11 @@ def extract_features(transient):
             np.sum(envelope ** 2) /
             (np.sum(energy) + 1e-12),
 
-        # ===== Energy =====
-
         "SignalEnergyEntropy": energy_entropy
 
     }
 
-    return features    
+    return features
 # =====================================================
 # PAGE CONFIG
 # =====================================================
@@ -240,8 +227,17 @@ st.set_page_config(
 )
 
 st.title("📡 Bluetooth RF Fingerprinting")
+
 st.markdown(
-    "Upload a Bluetooth transient signal (.txt) to identify the **Brand**, **Model**, and **User**."
+    """
+Upload a Bluetooth signal (.txt) and the application will:
+
+- Detect the transient exactly like the training notebook
+- Extract RF Fingerprinting features
+- Predict **Brand**
+- Predict **Model**
+- Predict **User**
+"""
 )
 
 # =====================================================
@@ -249,28 +245,77 @@ st.markdown(
 # =====================================================
 
 uploaded_file = st.file_uploader(
-    "Upload Signal (.txt)",
+    "Upload Bluetooth Signal (.txt)",
     type=["txt"]
 )
 
 if uploaded_file is not None:
 
+    # ============================================
+    # LOAD SIGNAL
+    # ============================================
+
     signal = np.loadtxt(uploaded_file)
+
+    signal = np.asarray(signal)
 
     st.success("Signal Loaded Successfully!")
 
-    # =====================================================
-    # SIGNAL PLOT
-    # =====================================================
+    # ============================================
+    # SAME PREPROCESSING AS TRAINING NOTEBOOK
+    # ============================================
+
+    noise = signal[:200]
+
+    noise_mean = np.mean(np.abs(noise))
+
+    noise_std = np.std(np.abs(noise))
+
+    threshold = noise_mean + 5 * noise_std
+
+    indices = np.where(np.abs(signal) > threshold)[0]
+
+    if len(indices) == 0:
+
+        st.error("No transient detected.")
+
+        st.stop()
+
+    transient_start = indices[0]
+
+    transient = signal[
+        transient_start:
+        min(transient_start + 400, len(signal))
+    ]
+
+    if len(transient) < 400:
+
+        transient = np.pad(
+            transient,
+            (0, 400 - len(transient)),
+            mode="constant"
+        )
+
+    # ============================================
+    # FEATURE EXTRACTION
+    # ============================================
+
+    features = extract_features(transient)
+
+    # ============================================
+    # SIGNAL INFORMATION
+    # ============================================
+
+    st.subheader("Detected Bluetooth Transient")
 
     fig = px.line(
-        x=np.arange(len(signal)),
-        y=signal,
+        x=np.arange(len(transient)),
+        y=transient,
         labels={
             "x": "Samples",
             "y": "Amplitude"
         },
-        title="Bluetooth Signal"
+        title="Detected 400-Sample Transient"
     )
 
     st.plotly_chart(
@@ -278,32 +323,31 @@ if uploaded_file is not None:
         use_container_width=True
     )
 
-    # =====================================================
-    # BASIC INFORMATION
-    # =====================================================
-
-    col1, col2, col3 = st.columns(3)
+    col1, col2, col3, col4 = st.columns(4)
 
     col1.metric(
         "Samples",
-        len(signal)
+        len(transient)
     )
 
     col2.metric(
-        "Mean",
-        f"{np.mean(signal):.5f}"
+        "Transient Start",
+        transient_start
     )
 
     col3.metric(
-        "Std",
-        f"{np.std(signal):.5f}"
+        "Mean",
+        f"{np.mean(transient):.6f}"
     )
 
-    # =====================================================
-    # FEATURE EXTRACTION
-    # =====================================================
+    col4.metric(
+        "Std",
+        f"{np.std(transient):.6f}"
+    )
 
-    features = extract_features(signal)
+    # ============================================
+    # FEATURE TABLE
+    # ============================================
 
     st.subheader("Extracted Features")
 
@@ -320,22 +364,20 @@ if uploaded_file is not None:
         use_container_width=True
     )
 
-    # =====================================================
-    # PREDICTION BUTTON
-    # =====================================================
+    st.markdown("---")
 
-    if st.button(
-        "Predict Device"
-    ):
+    # ============================================
+    # PREDICT BUTTON
+    # ============================================
 
-        with st.spinner(
-            "Running Bluetooth Fingerprinting..."
-        ):
+    if st.button("Predict Device"):
+
+        with st.spinner("Running Bluetooth RF Fingerprinting..."):
 
             time.sleep(1)
-                        # ==============================
-            # BRAND PREDICTION
-            # ==============================
+                        # ============================================
+            # BRAND FEATURES
+            # ============================================
 
             brand_features = [
                 "SignalMean",
@@ -366,9 +408,9 @@ if uploaded_file is not None:
                 brand_scaled
             )[0]
 
-            # ==============================
-            # MODEL PREDICTION
-            # ==============================
+            # ============================================
+            # MODEL FEATURES
+            # ============================================
 
             model_features = [
                 "TransientEnergy",
@@ -409,9 +451,9 @@ if uploaded_file is not None:
                 model_scaled
             )[0]
 
-            # ==============================
-            # USER PREDICTION
-            # ==============================
+            # ============================================
+            # USER FEATURES
+            # ============================================
 
             user_features = [
                 "SignalMean",
@@ -445,28 +487,51 @@ if uploaded_file is not None:
                 user_scaled
             )[0]
 
-            # ==============================
+            # ============================================
             # RESULTS
-            # ==============================
+            # ============================================
 
-            st.success("Prediction Completed!")
+            st.success("Prediction Completed Successfully!")
+
+            st.markdown("## Prediction Results")
 
             col1, col2, col3 = st.columns(3)
 
             with col1:
                 st.metric(
-                    "Brand",
+                    "📱 Brand",
                     str(brand_prediction)
                 )
 
             with col2:
                 st.metric(
-                    "Model",
+                    "📟 Model",
                     str(model_prediction)
                 )
 
             with col3:
                 st.metric(
-                    "User",
+                    "👤 User",
                     str(user_prediction)
                 )
+
+            st.markdown("---")
+
+            st.subheader("Prediction Summary")
+
+            summary = pd.DataFrame(
+                {
+                    "Category": [
+                        "Brand",
+                        "Model",
+                        "User"
+                    ],
+                    "Prediction": [
+                        brand_prediction,
+                        model_prediction,
+                        user_prediction
+                    ]
+                }
+            )
+
+            st.table(summary)
